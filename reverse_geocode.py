@@ -15,28 +15,40 @@ already covers never reaches the API.
 
 Nominatim's usage policy allows at most one request per second from an
 identifiable client, so every request waits :data:`REQUEST_DELAY_SECONDS`
-first, and a transient failure — the 429 rate limit a large catch-up run can
-briefly trigger, a gateway error or a network blip — is retried with a doubling
-backoff (:data:`MAX_FETCH_ATTEMPTS`) instead of failing the coordinate. A
-coordinate the API answers with no country (open ocean) is cached as
-an empty ``country_code`` — that is a real answer, and the ETL turns it into
-its fallback ``ZZ``. Requests that keep failing are *not* cached: they are
-retried on the next run, and when nothing could be fetched the download fails
-instead of silently leaving holes in the lookup.
+first and a file lock (``<lookup>.lock``) serializes the whole lookup across the
+parallel Airflow download tasks — three sources fetching at the same time used
+to exceed the limit and get the IP blocked with HTTP 403/429/629. The cache is
+re-read under the lock and written atomically, so a task only fetches points
+another task has not already filled in. A transient failure — rate limiting
+(429/629), a gateway error or a network blip — is retried with a doubling
+backoff (:data:`MAX_FETCH_ATTEMPTS`) instead of failing the coordinate; when
+the endpoint keeps rate limiting, the remaining points of that run are skipped
+instead of hammering the block. A coordinate the API answers with no country
+(open ocean) is cached as an empty ``country_code`` — that is a real answer,
+and the ETL turns it into its fallback ``ZZ``. Requests that keep failing are
+*not* cached: they are retried on the next run, and when nothing could be
+fetched the download fails instead of silently leaving holes in the lookup.
 """
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import logging
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows has no fcntl
+    fcntl = None  # type: ignore[assignment]
 
 DEFAULT_API_URL = "https://nominatim.openstreetmap.org/reverse"
 DEFAULT_REVERSE_GEOCODE_FILE = str(Path(__file__).resolve().parent / "data" / "reverse_geocode.csv")
@@ -48,10 +60,17 @@ REQUEST_DELAY_SECONDS = 1.1
 # Transient endpoint failures (Nominatim rate limiting, gateway hiccups) are retried with a
 # doubling backoff instead of failing the coordinate — a large catch-up run can briefly exceed
 # the 1 req/s policy, and the data is already downloaded by the time geocoding runs.
+# 629 is the non-standard status the OpenStreetMap Varnish/Fastly front returns when it blocks
+# a client for exceeding the usage policy (the same condition as 429), and 509 was returned
+# during the February 2026 Nominatim overload.
 MAX_FETCH_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 2.0
 RETRY_BACKOFF_MAX_SECONDS = 60.0
-TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504, 509, 629})
+# Statuses meaning the endpoint is throttling or blocking the client — retrying the remaining
+# coordinates of a run would only prolong the block, so geocode_map stops and leaves them for
+# the next run. 403 is Nominatim's "Access blocked" page; 509 is Bandwidth Limit Exceeded.
+RATE_LIMIT_HTTP_STATUS = frozenset({403, 429, 509, 629})
 
 
 def _retry_delay(attempt: int, error: urllib.error.HTTPError | None) -> float:
@@ -64,15 +83,19 @@ def _retry_delay(attempt: int, error: urllib.error.HTTPError | None) -> float:
     Returns:
         Seconds to wait: the endpoint's `Retry-After` (capped) when supplied on a
         transient HTTP error, otherwise an exponential backoff capped at
-        :data:`RETRY_BACKOFF_MAX_SECONDS`.
+        :data:`RETRY_BACKOFF_MAX_SECONDS`. A non-positive `Retry-After` (Nominatim
+        sends ``0`` on 429) is ignored so it cannot turn a retry into a tight loop.
     """
     if isinstance(error, urllib.error.HTTPError) and error.code in TRANSIENT_HTTP_STATUS:
         retry_after = error.headers.get("Retry-After") if error.headers else None
         if retry_after:
             try:
-                return min(float(retry_after), RETRY_BACKOFF_MAX_SECONDS)
+                retry_after_seconds = float(retry_after)
             except ValueError:
                 pass
+            else:
+                if retry_after_seconds > 0:
+                    return min(retry_after_seconds, RETRY_BACKOFF_MAX_SECONDS)
     return min(RETRY_BACKOFF_SECONDS * (2**attempt), RETRY_BACKOFF_MAX_SECONDS)
 
 
@@ -90,6 +113,44 @@ def _is_transient(error: BaseException) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code in TRANSIENT_HTTP_STATUS
     return isinstance(error, urllib.error.URLError)
+
+
+def _is_rate_limit_error(error: BaseException) -> bool:
+    """Whether *error* means the endpoint is throttling or blocking this client.
+
+    Args:
+        error: The exception raised by a fetch attempt.
+
+    Returns:
+        ``True`` for an HTTP 403/429/509/629 (:data:`RATE_LIMIT_HTTP_STATUS`), after
+        which querying further coordinates in the same run would only prolong the block.
+    """
+    return isinstance(error, urllib.error.HTTPError) and error.code in RATE_LIMIT_HTTP_STATUS
+
+
+@contextlib.contextmanager
+def _exclusive_lock(path: str) -> Iterator[None]:
+    """Hold an exclusive inter-process lock on *path* for the duration of the block.
+
+    Parallel download tasks run in separate processes sharing the data folder; the
+    POSIX ``flock`` lock keeps their reverse-geocode requests and cache updates
+    serialized without losing either task's fetched coordinates. The lock file is
+    intentionally left in place (unlinking it would race with another process that
+    already opened it). On platforms without ``fcntl`` this degrades to no locking.
+
+    Args:
+        path: Lock file path; its parent directory is created when missing.
+    """
+    if fcntl is None:  # pragma: no cover - Windows fallback
+        yield
+        return
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def coord_key(latitude: float | str, longitude: float | str) -> str:
@@ -221,14 +282,22 @@ def save_cache(mapping: dict[str, tuple[str, str]], path: str = DEFAULT_REVERSE_
     Returns:
         The number of coordinates written.
     """
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(OUTPUT_FIELDS)
-        for key in sorted(mapping):
-            latitude, longitude = key.split(",")
-            country, state = mapping[key]
-            writer.writerow([latitude, longitude, country, state])
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    handle_fd, temp_path = tempfile.mkstemp(dir=directory, prefix=f"{os.path.basename(path)}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle_fd, "w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(OUTPUT_FIELDS)
+            for key in sorted(mapping):
+                latitude, longitude = key.split(",")
+                country, state = mapping[key]
+                writer.writerow([latitude, longitude, country, state])
+        os.replace(temp_path, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp_path)
+        raise
     return len(mapping)
 
 
@@ -256,25 +325,44 @@ def geocode_map(
             Successful answers are still cached, failed ones retry next run.
     """
     log = logger or logging.getLogger(__name__)
+    point_keys = {coord_key(*point) for point in points}
     mapping = load_cache(output)
-    missing = sorted({coord_key(*point) for point in points} - mapping.keys())
+    missing = sorted(point_keys - mapping.keys())
     if not missing:
         return mapping
 
-    log.info(f"Reverse geocode: {len(missing)} coordinate(s) missing from {output} — querying the API...")
-    failures: list[str] = []
-    fetched = 0
-    for key in missing:
-        latitude, longitude = (float(part) for part in key.split(","))
-        try:
-            mapping[key] = reverse_geocode(latitude, longitude, api_url, logger=log)
-        except Exception as exc:
-            failures.append(f"{key} ({exc})")
-        else:
-            fetched += 1
-    if fetched:
-        save_cache(mapping, output)
-        log.info(f"Reverse geocode lookup updated: {fetched} fetched, {len(mapping)} total → {output}")
+    # Serialize with the other download tasks: they share the lookup and the same
+    # Nominatim client limit (1 req/s). Re-read the cache under the lock so points
+    # fetched by the task that held it first are reused instead of queried again.
+    with _exclusive_lock(f"{output}.lock"):
+        mapping = load_cache(output)
+        missing = sorted(point_keys - mapping.keys())
+        if not missing:
+            return mapping
+
+        log.info(f"Reverse geocode: {len(missing)} coordinate(s) missing from {output} — querying the API...")
+        failures: list[str] = []
+        fetched = 0
+        for index, key in enumerate(missing):
+            latitude, longitude = (float(part) for part in key.split(","))
+            try:
+                mapping[key] = reverse_geocode(latitude, longitude, api_url, logger=log)
+            except Exception as exc:
+                failures.append(f"{key} ({exc})")
+                if _is_rate_limit_error(exc):
+                    skipped = missing[index + 1 :]
+                    if skipped:
+                        failures.extend(f"{skipped_key} (skipped: endpoint rate limited)" for skipped_key in skipped)
+                        log.warning(
+                            f"Reverse geocode stopped after a rate-limit error — "
+                            f"{len(skipped)} coordinate(s) left for the next run"
+                        )
+                    break
+            else:
+                fetched += 1
+        if fetched:
+            save_cache(mapping, output)
+            log.info(f"Reverse geocode lookup updated: {fetched} fetched, {len(mapping)} total → {output}")
     if failures:
         raise RuntimeError(
             f"reverse geocode failed for {len(failures)} of {len(missing)} new coordinate(s): "

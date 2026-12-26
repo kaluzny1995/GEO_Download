@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 import urllib.error
 from io import BytesIO
 from unittest.mock import patch
@@ -7,6 +9,7 @@ import pytest
 
 from reverse_geocode import (
     MAX_FETCH_ATTEMPTS,
+    RETRY_BACKOFF_SECONDS,
     USER_AGENT,
     coord_key,
     geocode_map,
@@ -16,6 +19,10 @@ from reverse_geocode import (
     save_cache,
     stamp_geocode,
 )
+
+
+def _http_error(code: int, headers: dict | None = None) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.org/reverse", code, "err", headers or {}, BytesIO(b""))
 
 
 class TestCoordKey:
@@ -73,15 +80,12 @@ class TestReverseGeocode:
 
         assert mock_urlopen.call_args.args[0].full_url.startswith("https://example.org/reverse?")
 
-    @staticmethod
-    def _http_error(code: int, headers: dict | None = None) -> urllib.error.HTTPError:
-        return urllib.error.HTTPError("https://example.org/reverse", code, "err", headers or {}, BytesIO(b""))
-
+    @pytest.mark.parametrize("status", [429, 629])
     @patch("reverse_geocode.time.sleep")
     @patch("reverse_geocode.urllib.request.urlopen")
-    def test_transient_rate_limit_is_retried_until_it_succeeds(self, mock_urlopen, _sleep):
+    def test_transient_rate_limit_is_retried_until_it_succeeds(self, mock_urlopen, _sleep, status):
         body = json.dumps({"address": {"country_code": "us", "ISO3166-2-lvl4": "US-TX"}}).encode()
-        mock_urlopen.side_effect = [self._http_error(429, {"Retry-After": "3"}), BytesIO(body)]
+        mock_urlopen.side_effect = [_http_error(status, {"Retry-After": "3"}), BytesIO(body)]
 
         assert reverse_geocode(30.0, -97.0) == ("US", "TX")
 
@@ -89,18 +93,31 @@ class TestReverseGeocode:
 
     @patch("reverse_geocode.time.sleep")
     @patch("reverse_geocode.urllib.request.urlopen")
+    def test_zero_retry_after_falls_back_to_the_backoff(self, mock_urlopen, mock_sleep):
+        body = json.dumps({"address": {"country_code": "us", "ISO3166-2-lvl4": "US-TX"}}).encode()
+        mock_urlopen.side_effect = [_http_error(429, {"Retry-After": "0"}), BytesIO(body)]
+
+        assert reverse_geocode(30.0, -97.0) == ("US", "TX")
+
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert RETRY_BACKOFF_SECONDS in delays
+        assert 0 not in delays
+
+    @patch("reverse_geocode.time.sleep")
+    @patch("reverse_geocode.urllib.request.urlopen")
     def test_non_transient_http_error_is_not_retried(self, mock_urlopen, _sleep):
-        mock_urlopen.side_effect = self._http_error(404)
+        mock_urlopen.side_effect = _http_error(404)
 
         with pytest.raises(urllib.error.HTTPError):
             reverse_geocode(30.0, -97.0)
 
         mock_urlopen.assert_called_once()
 
+    @pytest.mark.parametrize("status", [429, 629])
     @patch("reverse_geocode.time.sleep")
     @patch("reverse_geocode.urllib.request.urlopen")
-    def test_persistent_transient_error_raises_after_the_retry_budget(self, mock_urlopen, _sleep):
-        mock_urlopen.side_effect = self._http_error(429)
+    def test_persistent_transient_error_raises_after_the_retry_budget(self, mock_urlopen, _sleep, status):
+        mock_urlopen.side_effect = _http_error(status)
 
         with pytest.raises(urllib.error.HTTPError):
             reverse_geocode(30.0, -97.0)
@@ -186,6 +203,58 @@ class TestGeocodeMap:
 
         mock_lookup.assert_not_called()
         assert not (tmp_path / "cache.csv").exists()
+
+    @patch("reverse_geocode.reverse_geocode")
+    def test_rate_limit_failure_stops_the_remaining_points(self, mock_lookup, tmp_path):
+        path = str(tmp_path / "cache.csv")
+        mock_lookup.side_effect = [("US", "MT"), _http_error(629), ("US", "TX")]
+
+        with pytest.raises(RuntimeError, match="reverse geocode failed for 2 of 3"):
+            geocode_map([(1.0, 2.0), (3.0, 4.0), (5.0, 6.0)], output=path)
+
+        assert mock_lookup.call_count == 2
+        assert load_cache(path) == {"1.0000,2.0000": ("US", "MT")}
+
+    @patch("reverse_geocode.reverse_geocode")
+    def test_parallel_geocode_runs_serialize_and_merge_the_cache(self, mock_lookup, tmp_path):
+        path = str(tmp_path / "cache.csv")
+        barrier = threading.Barrier(2)
+        state_lock = threading.Lock()
+        active = 0
+        max_active = 0
+
+        def fake_reverse_geocode(latitude, longitude, *args, **kwargs):
+            nonlocal active, max_active
+            with state_lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.1)
+            with state_lock:
+                active -= 1
+            return ("US", "MT")
+
+        mock_lookup.side_effect = fake_reverse_geocode
+        errors: list[BaseException] = []
+
+        def run(point):
+            try:
+                barrier.wait(timeout=5)
+                geocode_map([point], output=path)
+            except BaseException as exc:  # pragma: no cover - surfaced by the assertion below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=run, args=(point,)) for point in [(1.0, 2.0), (3.0, 4.0)]]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        assert not errors
+        assert max_active == 1
+        assert load_cache(path) == {
+            "1.0000,2.0000": ("US", "MT"),
+            "3.0000,4.0000": ("US", "MT"),
+        }
 
 
 class TestStampGeocode:

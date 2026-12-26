@@ -151,7 +151,7 @@ Unknown keys raise `TypeError` when the downloader is constructed (the chain abo
 |-----|----------------|---------|
 | `timeout` | `int` — `30`, or `60` for `IBTrACS` and `USGS_NWIS` | HTTP request timeout in seconds. |
 | `log_folder` | `str` — unset | When set, logs go to `logs/<log_folder>/<log_folder>_<timestamp>.log` instead of `logs/downloader_<timestamp>.log`. Ignored by `run_download.py`, which always passes its own `logger`. |
-| `reverse_geocode_file` | `str` — `data/reverse_geocode.csv` | Reverse-geocoding lookup file (all sources **except** `Avalanche_ORG`, whose constructor does not take it). |
+| `reverse_geocode_file` | `str` — `data/reverse_geocode.csv` | Reverse-geocoding lookup file (all sources **except** `Avalanche_ORG`, whose constructor does not take it). Its sibling `<file>.lock` serializes Nominatim lookups across parallel download tasks. |
 
 | Source | Key | Type / default | Meaning |
 |--------|-----|----------------|---------|
