@@ -2,6 +2,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict
 
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from model.source_config import SourceConfig
 
 
@@ -9,6 +10,7 @@ class AppConfig(BaseModel):
     """App config class"""
 
     sources: dict[str, SourceConfig]
+    reverse_geocode: ReverseGeocodeConfig = ReverseGeocodeConfig()
 
     model_config = ConfigDict(frozen=True)
 

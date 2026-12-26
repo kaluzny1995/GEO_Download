@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 FLOOD_LEVELS: tuple[str, ...] = ("major", "moderate", "minor", "action")
@@ -63,6 +64,7 @@ class USGSNWISDownloader(BaseDownloader):
         nwps_api_url: str | None = None,
         flood_categories_file: str | None = None,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
     ):
         """Configure the gauges, the parameters and the NWS reference to maintain.
 
@@ -76,9 +78,14 @@ class USGSNWISDownloader(BaseDownloader):
             nwps_api_url: NWS gauge endpoint the flood categories are read from.
             flood_categories_file: Reference GEO_ETL joins next to the day CSVs.
             reverse_geocode_file: Shared geocode lookup to stamp ``geocode_state``.
+            reverse_geocode_config: Shared reverse-geocoding settings (``config.json`` → ``reverse_geocode``).
         """
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         self._sites = sites
         self._metric_parameters = tuple(code.strip() for code in parameter_code.split(",") if code.strip())
@@ -361,7 +368,13 @@ class USGSNWISDownloader(BaseDownloader):
             for record in records:
                 record["flood_category"] = self._flood_category(record["site_id"], record["gauge_height"])
 
-        stamp_geocode(records, output=self.reverse_geocode_file, columns=("geocode_state",), logger=self.logger)
+        stamp_geocode(
+            records,
+            config=self.reverse_geocode_config,
+            output=self.reverse_geocode_file,
+            columns=("geocode_state",),
+            logger=self.logger,
+        )
         self.logger.info(f"Downloaded {len(records)} USGS NWIS records total")
         return records
 

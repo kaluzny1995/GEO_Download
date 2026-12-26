@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 DEFAULT_JURISDICTION_API_URL = (
@@ -102,11 +103,16 @@ class NIFCDownloader(BaseDownloader):
         log_folder: str | None = None,
         unit_names_file: str | None = None,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
         jurisdiction_api_url: str = DEFAULT_JURISDICTION_API_URL,
         result_record_count: int = DEFAULT_RESULT_RECORD_COUNT,
     ):
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         if result_record_count <= 0:
             raise ValueError("result_record_count must be positive")
@@ -319,6 +325,7 @@ class NIFCDownloader(BaseDownloader):
         self._resolve_unit_names(all_records)
         stamp_geocode(
             all_records,
+            config=self.reverse_geocode_config,
             output=self.reverse_geocode_file,
             columns=("geocode_state",),
             fetch_filter=lambda record: not str(record.get("state") or "").strip(),

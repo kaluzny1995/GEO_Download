@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 
@@ -52,6 +53,7 @@ class OpenMeteoFloodDownloader(BaseDownloader):
         rivers_file: str | None = None,
         thresholds_file: str | None = None,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
         threshold_baseline_start: str = "2026-09-01",
         threshold_min_days: int = 30,
         threshold_sleep_seconds: float = 1.0,
@@ -59,7 +61,11 @@ class OpenMeteoFloodDownloader(BaseDownloader):
         threshold_progress_every_rivers: int = 20,
     ):
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         if threshold_min_days <= 0:
             raise ValueError("threshold_min_days must be positive")
@@ -169,7 +175,12 @@ class OpenMeteoFloodDownloader(BaseDownloader):
             if i % self._threshold_progress_every_rivers == 0:
                 self.logger.info(f"  Progress: {i}/{len(self._rivers)} rivers queried")
 
-        stamp_geocode(all_records, output=self.reverse_geocode_file, logger=self.logger)
+        stamp_geocode(
+            all_records,
+            config=self.reverse_geocode_config,
+            output=self.reverse_geocode_file,
+            logger=self.logger,
+        )
         self.logger.info(
             f"Downloaded {len(all_records)} discharge records from {rivers_with_data}/{len(self._rivers)} rivers"
         )

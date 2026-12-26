@@ -1,9 +1,10 @@
 import datetime as dt
 import json
+from pathlib import Path
 
 import pytest
 
-from model import AppConfig, ELoadType, LoadParams, SourceConfig
+from model import AppConfig, ELoadType, LoadParams, ReverseGeocodeConfig, SourceConfig
 
 
 def _source_config(**overrides) -> SourceConfig:
@@ -144,3 +145,77 @@ def test_load_params_from_source_incremental(tmp_path):
     # Assert
     assert load_params.load_type == ELoadType.INCREMENTAL
     assert load_params.date_from == dt.datetime(2026, 9, 6)
+
+
+def test_reverse_geocode_config_defaults():
+    """The model defaults mirror the shipped config.json reverse_geocode block."""
+    config = ReverseGeocodeConfig()
+
+    assert config.api_url == "https://nominatim.openstreetmap.org/reverse"
+    assert config.file == "data/reverse_geocode.csv"
+    assert config.user_agent == "GEO_Download/1.0"
+    assert config.key_decimals == 4
+    assert config.request_timeout_seconds == 30.0
+    assert config.request_delay_seconds == 1.1
+    assert config.max_fetch_attempts == 5
+    assert config.retry_backoff_seconds == 2.0
+    assert config.retry_backoff_max_seconds == 60.0
+    assert config.transient_http_status == frozenset({429, 500, 502, 503, 504, 509, 629})
+    assert config.rate_limit_http_status == frozenset({403, 429, 509, 629})
+
+
+def test_app_config_from_json_reads_reverse_geocode_block(tmp_path):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "reverse_geocode": {
+                    "api_url": "https://example.org/reverse",
+                    "file": "data/test_geocode.csv",
+                    "user_agent": "TestApp/1.0",
+                    "key_decimals": 3,
+                    "request_timeout_seconds": 12.5,
+                    "request_delay_seconds": 2.5,
+                    "max_fetch_attempts": 3,
+                    "retry_backoff_seconds": 4.0,
+                    "retry_backoff_max_seconds": 30.0,
+                    "transient_http_status": [429, 629],
+                    "rate_limit_http_status": [429, 629],
+                },
+                "sources": {},
+            }
+        )
+    )
+
+    config = AppConfig(**json.loads(config_file.read_text()))
+
+    assert config.reverse_geocode.api_url == "https://example.org/reverse"
+    assert config.reverse_geocode.file == "data/test_geocode.csv"
+    assert config.reverse_geocode.user_agent == "TestApp/1.0"
+    assert config.reverse_geocode.key_decimals == 3
+    assert config.reverse_geocode.request_timeout_seconds == 12.5
+    assert config.reverse_geocode.request_delay_seconds == 2.5
+    assert config.reverse_geocode.max_fetch_attempts == 3
+    assert config.reverse_geocode.retry_backoff_seconds == 4.0
+    assert config.reverse_geocode.retry_backoff_max_seconds == 30.0
+    assert config.reverse_geocode.transient_http_status == frozenset({429, 629})
+    assert config.reverse_geocode.rate_limit_http_status == frozenset({429, 629})
+
+
+def test_shipped_config_carries_every_reverse_geocode_setting():
+    shipped = Path(__file__).resolve().parents[1] / "config.json"
+    data = json.loads(shipped.read_text())
+
+    assert set(data["reverse_geocode"]) == set(ReverseGeocodeConfig.model_fields)
+    assert isinstance(AppConfig(**data).reverse_geocode, ReverseGeocodeConfig)
+
+
+def test_reverse_geocode_config_rejects_invalid_values():
+    with pytest.raises(ValueError, match="max_fetch_attempts"):
+        ReverseGeocodeConfig(max_fetch_attempts=0)
+    with pytest.raises(ValueError, match="request_delay_seconds"):
+        ReverseGeocodeConfig(request_delay_seconds=-1)
+    with pytest.raises(ValueError, match="retry_backoff_max_seconds must be >="):
+        ReverseGeocodeConfig(retry_backoff_seconds=10, retry_backoff_max_seconds=5)
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        ReverseGeocodeConfig(bogus=1)

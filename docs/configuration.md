@@ -2,10 +2,23 @@
 
 # Configuration Reference
 
-The application is configured via `config.json`. Each data source is defined under the `sources` key:
+The application is configured via `config.json`: the shared reverse-geocoding settings live in the `reverse_geocode` block and each data source is defined under the `sources` key:
 
 ```json
 {
+  "reverse_geocode": {
+    "api_url": "https://nominatim.openstreetmap.org/reverse",
+    "file": "data/reverse_geocode.csv",
+    "user_agent": "GEO_Download/1.0",
+    "key_decimals": 4,
+    "request_timeout_seconds": 30.0,
+    "request_delay_seconds": 1.1,
+    "max_fetch_attempts": 5,
+    "retry_backoff_seconds": 2.0,
+    "retry_backoff_max_seconds": 60.0,
+    "transient_http_status": [429, 500, 502, 503, 504, 509, 629],
+    "rate_limit_http_status": [403, 429, 509, 629]
+  },
   "sources": {
     "USGS_Earthquake": {
       "type": "usgs_earthquake",
@@ -142,6 +155,24 @@ The application is configured via `config.json`. Each data source is defined und
 | `is_date_to_previous_day`| If `true`, the end date is yesterday; if `false`, it's today.           |
 | `params`                 | Extra keyword arguments spread into the downloader constructor (`run_download.py` calls `get_downloader(source.type, logger=logger, **source.params)`) — see [Per-source `params`](#per-source-params). |
 
+## Reverse-geocoding settings (`reverse_geocode` block)
+
+`run_download.py` loads this block into `model.ReverseGeocodeConfig` and injects it into every downloader's `reverse_geocode_config`, which `stamp_geocode`/`geocode_map`/`reverse_geocode` then use. The model rejects unknown keys and invalid values (positive timeout, delay ≥ 0, at least one attempt, max backoff ≥ initial backoff), so a typo in `config.json` fails before any download starts.
+
+| Field | Type / default | Meaning |
+|-------|----------------|---------|
+| `api_url` | `str` — `https://nominatim.openstreetmap.org/reverse` | Nominatim endpoint queried for coordinates missing from the lookup. |
+| `file` | `str` — `data/reverse_geocode.csv` | Cached lookup CSV (`latitude,longitude,country_code,state_province`). Its sibling `<file>.lock` serializes Nominatim lookups across parallel download tasks. |
+| `user_agent` | `str` — `GEO_Download/1.0` | HTTP User-Agent identifying this application to Nominatim. |
+| `key_decimals` | `int` — `4` | Decimal places coordinates are keyed at (4 ≈ 11 m). Changing it invalidates existing cache keys. |
+| `request_timeout_seconds` | `float` — `30.0` | Socket timeout of one reverse-geocode request. |
+| `request_delay_seconds` | `float` — `1.1` | Pause before every request, keeping the client within Nominatim's 1 req/s policy. |
+| `max_fetch_attempts` | `int` — `5` | Attempts per coordinate before failing it; successful answers are cached, failed ones retry next run. |
+| `retry_backoff_seconds` | `float` — `2.0` | Initial delay after a transient failure; it doubles after every attempt. |
+| `retry_backoff_max_seconds` | `float` — `60.0` | Cap on backoff and on a `Retry-After` hint (a non-positive hint falls back to the exponential delay). |
+| `transient_http_status` | `list[int]` — `[429, 500, 502, 503, 504, 509, 629]` | HTTP statuses retried with backoff (rate limits, the OpenStreetMap 629 block, gateway errors). |
+| `rate_limit_http_status` | `list[int]` — `[403, 429, 509, 629]` | HTTP statuses that stop the remaining coordinates of the current run instead of hammering the block. |
+
 ## Per-source `params`
 
 Every downloader accepts the shared keys below; source-specific keys are listed after them.
@@ -151,7 +182,8 @@ Unknown keys raise `TypeError` when the downloader is constructed (the chain abo
 |-----|----------------|---------|
 | `timeout` | `int` — `30`, or `60` for `IBTrACS` and `USGS_NWIS` | HTTP request timeout in seconds. |
 | `log_folder` | `str` — unset | When set, logs go to `logs/<log_folder>/<log_folder>_<timestamp>.log` instead of `logs/downloader_<timestamp>.log`. Ignored by `run_download.py`, which always passes its own `logger`. |
-| `reverse_geocode_file` | `str` — `data/reverse_geocode.csv` | Reverse-geocoding lookup file (all sources **except** `Avalanche_ORG`, whose constructor does not take it). Its sibling `<file>.lock` serializes Nominatim lookups across parallel download tasks. |
+| `reverse_geocode_file` | `str` — from `reverse_geocode.file` | Per-source override of the reverse-geocoding lookup file (all sources **except** `Avalanche_ORG`, whose constructor does not take it). |
+| `reverse_geocode_config` | `ReverseGeocodeConfig` — from the `reverse_geocode` block | Shared reverse-geocoding settings injected by `run_download.py`; normally configured once at the top level rather than per source. |
 
 | Source | Key | Type / default | Meaning |
 |--------|-----|----------------|---------|

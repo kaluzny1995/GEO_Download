@@ -5,7 +5,7 @@ import sys
 import pytest
 
 import run_download
-from model import AppConfig, LoadParams, SourceConfig
+from model import AppConfig, LoadParams, ReverseGeocodeConfig, SourceConfig
 from model.e_load_type import ELoadType
 from run_download import download_source, save_csv
 from test.downloader.conftest import MockLogger
@@ -262,3 +262,35 @@ def test_main_raises_when_nothing_downloaded(tmp_path, monkeypatch: pytest.Monke
 
     assert any(level == "ERROR" and "No files downloaded for IBTrACS" in msg for level, msg in logger.messages)
     assert downloader.closed is True
+
+
+def test_main_injects_the_configured_reverse_geocode_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """run_download passes config.json's reverse_geocode block to the downloader constructor."""
+    yesterday = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=1)
+    source = SourceConfig(
+        type="eonet",
+        enabled=True,
+        api_url="https://example.test/events",
+        start_date=yesterday.strftime("%Y-%m-%d"),
+        output_folder=str(tmp_path),
+        output_file_pattern="eonet_events_{date}.csv",
+    )
+    reverse_geocode_config = ReverseGeocodeConfig(request_delay_seconds=4.2)
+    config = AppConfig(sources={"EONET": source}, reverse_geocode=reverse_geocode_config)
+    logger = MockLogger()
+    day = yesterday.strftime("%Y-%m-%d")
+    downloader = StubDownloader({day: [{"latitude": "1.0", "longitude": "2.0"}]})
+    captured: dict = {}
+
+    def fake_get_downloader(source_type, **kwargs):
+        captured.update(kwargs)
+        return downloader
+
+    monkeypatch.setattr(run_download.AppConfig, "from_json", staticmethod(lambda: config))
+    monkeypatch.setattr(run_download.util, "setup_logger", lambda **kwargs: logger)
+    monkeypatch.setattr(run_download, "get_downloader", fake_get_downloader)
+    monkeypatch.setattr(sys, "argv", ["run_download.py", "EONET"])
+
+    assert run_download.main() == 0
+
+    assert captured["reverse_geocode_config"] is reverse_geocode_config

@@ -1,4 +1,17 @@
 {
+  "reverse_geocode": {
+    "api_url": "https://nominatim.openstreetmap.org/reverse",
+    "file": "data/reverse_geocode.csv",
+    "user_agent": "GEO_Download/1.0",
+    "key_decimals": 4,
+    "request_timeout_seconds": 30.0,
+    "request_delay_seconds": 1.1,
+    "max_fetch_attempts": 5,
+    "retry_backoff_seconds": 2.0,
+    "retry_backoff_max_seconds": 60.0,
+    "transient_http_status": [429, 500, 502, 503, 504, 509, 629],
+    "rate_limit_http_status": [403, 429, 509, 629]
+  },
   "sources": {
     "USGS_Earthquake": {
       "type": "usgs_earthquake",

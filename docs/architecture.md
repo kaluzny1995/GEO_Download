@@ -9,11 +9,11 @@ GEO_Download/
 ├── run_download.py            # Entry point — CLI parsing, orchestration, CSV saving, exit codes
 ├── run_openmeteo_thresholds.py # GloFAS baseline percentiles → data/openmeteo_discharge_thresholds.csv (threshold reference for GEO_ETL; run_download builds it when missing)
 ├── run_source_counts.py      # Data inventory — files/records per source → source_counts.csv + the README table
-├── config.json                # Data source configuration
+├── config.json                # Data source and shared reverse-geocoding configuration
 ├── source_counts.csv          # Generated cardinalities (source, files, records) — rewritten by run_source_counts.py
 ├── downloader_factory.py      # Factory/registry for downloader classes
 ├── util.py                    # Logger setup, date range generator, file date detection
-├── reverse_geocode.py         # Reverse geocoding — shared geocode_country/geocode_state lookup, cross-process lock and Nominatim retry (used by downloader/base.py)
+├── reverse_geocode.py         # Reverse geocoding — shared geocode_country/geocode_state lookup, cross-process lock and config-driven Nominatim retry (used by downloader/base.py)
 ├── environment.yml            # Conda environment definition
 ├── pyproject.toml             # Ruff rules + pytest config
 ├── tox.ini                    # lint / test / typecheck / format environments
@@ -23,6 +23,7 @@ GEO_Download/
 │   ├── source_config.py       # SourceConfig — per-source settings
 │   ├── download_params.py     # DownloadParams — download parameters
 │   ├── load_params.py         # LoadParams — determines load type and date range
+│   ├── reverse_geocode_config.py # ReverseGeocodeConfig — config.json → reverse_geocode block
 │   ├── e_source_type.py       # ESourceType enum (usgs_earthquake, gdacs, eonet, openmeteo_flood, usgs_nwis, avalanche_org, ibtracs, usgs_volcano, nifc)
 │   └── e_load_type.py         # ELoadType enum (HISTORICAL / INCREMENTAL)
 ├── downloader/                # Downloader classes (base + concrete implementations)

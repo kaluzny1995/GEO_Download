@@ -90,5 +90,10 @@ class EONETDownloader(BaseDownloader):
         self.logger.info(f"Downloaded {len(events)} EONET events")
 
         records = [self._build_record(event) for event in events]
-        stamp_geocode(records, output=self.reverse_geocode_file, logger=self.logger)
+        stamp_geocode(
+            records,
+            config=self.reverse_geocode_config,
+            output=self.reverse_geocode_file,
+            logger=self.logger,
+        )
         return records

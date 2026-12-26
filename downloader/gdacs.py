@@ -4,6 +4,7 @@ import datetime as dt
 import logging
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 
@@ -27,9 +28,14 @@ class GDACSDownloader(BaseDownloader):
         event_types: str = "EQ;TC;FL;VO;WF;DR",
         page_size: int = 100,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
     ):
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         self._event_types = event_types
         self._page_size = page_size
@@ -103,6 +109,11 @@ class GDACSDownloader(BaseDownloader):
                 break
             page += 1
 
-        stamp_geocode(all_records, output=self.reverse_geocode_file, logger=self.logger)
+        stamp_geocode(
+            all_records,
+            config=self.reverse_geocode_config,
+            output=self.reverse_geocode_file,
+            logger=self.logger,
+        )
         self.logger.info(f"Downloaded {len(all_records)} GDACS events total")
         return all_records

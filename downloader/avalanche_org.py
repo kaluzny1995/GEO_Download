@@ -10,6 +10,7 @@ from typing import ClassVar
 from urllib.parse import urlencode
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 
 
 def _ring_centroid(ring: list[list[float]]) -> tuple[float, float, float]:
@@ -104,8 +105,14 @@ class AvalancheOrgDownloader(BaseDownloader):
         logger: logging.Logger | None = None,
         log_folder: str | None = None,
         notices_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
     ):
-        super().__init__(timeout=timeout, logger=logger, log_folder=log_folder)
+        super().__init__(
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_config=reverse_geocode_config,
+        )
         self.notices_file = notices_file or self.DEFAULT_NOTICES_FILE
 
     @staticmethod

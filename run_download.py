@@ -162,8 +162,9 @@ def main() -> int:
     # Create folders if not exist
     create_folders(source)
 
-    # Initialize downloader based on source type
-    dl = get_downloader(source.type, logger=logger, **source.params)
+    # Initialize downloader based on source type; inject the shared reverse-geocoding settings
+    downloader_params = {**source.params, "reverse_geocode_config": config.reverse_geocode}
+    dl = get_downloader(source.type, logger=logger, **downloader_params)
 
     # Download data for each day in the date range (raises when nothing was written)
     try:

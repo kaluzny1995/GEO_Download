@@ -9,6 +9,7 @@ from downloader.gdacs import GDACSDownloader
 from downloader.openmeteo_flood import OpenMeteoFloodDownloader
 from downloader.usgs_earthquake import USGSEarthquakeDownloader
 from downloader.usgs_nwis import USGSNWISDownloader
+from model import ReverseGeocodeConfig
 from test.downloader.conftest import MockLogger
 
 
@@ -30,6 +31,28 @@ def test_create_session_identifies_the_client():
     session = BaseDownloader._create_session()
 
     assert session.headers["User-Agent"] == "GEO_Download/1.0"
+
+
+def test_downloader_takes_reverse_geocode_settings_from_config():
+    """The configured reverse-geocode settings decide the downloader's lookup file."""
+    config = ReverseGeocodeConfig(file="data/custom_lookup.csv", request_delay_seconds=3.0)
+
+    downloader = USGSEarthquakeDownloader(logger=MockLogger(), reverse_geocode_config=config)
+
+    assert downloader.reverse_geocode_config is config
+    assert downloader.reverse_geocode_file == "data/custom_lookup.csv"
+
+
+def test_explicit_reverse_geocode_file_overrides_config():
+    """A per-source reverse_geocode_file param still wins over the shared config file."""
+    config = ReverseGeocodeConfig(file="data/custom_lookup.csv")
+
+    downloader = USGSEarthquakeDownloader(
+        logger=MockLogger(), reverse_geocode_config=config, reverse_geocode_file="data/source_lookup.csv"
+    )
+
+    assert downloader.reverse_geocode_config is config
+    assert downloader.reverse_geocode_file == "data/source_lookup.csv"
 
 
 def test_close_releases_the_http_session():

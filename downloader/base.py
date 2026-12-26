@@ -10,7 +10,7 @@ from requests.adapters import HTTPAdapter
 from requests.exceptions import RequestException
 from urllib3.util.retry import Retry
 
-from reverse_geocode import DEFAULT_REVERSE_GEOCODE_FILE
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from util import setup_logger
 
 # Identify the client explicitly instead of the default `python-requests/x.y` agent:
@@ -25,6 +25,7 @@ class BaseDownloader(abc.ABC):
     timeout: int
     logger: logging.Logger
     reverse_geocode_file: str
+    reverse_geocode_config: ReverseGeocodeConfig
 
     def __init__(
         self,
@@ -32,9 +33,11 @@ class BaseDownloader(abc.ABC):
         logger: logging.Logger | None = None,
         log_folder: str | None = None,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
     ) -> None:
         self.timeout = timeout
-        self.reverse_geocode_file = reverse_geocode_file or DEFAULT_REVERSE_GEOCODE_FILE
+        self.reverse_geocode_config = reverse_geocode_config or ReverseGeocodeConfig()
+        self.reverse_geocode_file = reverse_geocode_file or self.reverse_geocode_config.file
         if logger:
             self.logger = logger
         elif log_folder:

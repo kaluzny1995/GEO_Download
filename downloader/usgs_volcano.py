@@ -10,6 +10,7 @@ from typing import ClassVar, TypedDict
 import requests
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 DEFAULT_NOTICE_API_URL = "https://volcanoes.usgs.gov/hans-public/api/notice/getNotice"
@@ -189,13 +190,18 @@ class USGSVolcanoDownloader(BaseDownloader):
         log_folder: str | None = None,
         notices_file: str | None = None,
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
         ncei_eruptions_file: str | None = None,
         notice_api_url: str = DEFAULT_NOTICE_API_URL,
         ncei_api_url: str = DEFAULT_NCEI_API_URL,
         ncei_page_size: int = DEFAULT_NCEI_PAGE_SIZE,
     ):
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         if ncei_page_size <= 0:
             raise ValueError("ncei_page_size must be positive")
@@ -527,7 +533,13 @@ class USGSVolcanoDownloader(BaseDownloader):
                 all_records.append(record)
 
         self._resolve_notices(all_records)
-        stamp_geocode(all_records, output=self.reverse_geocode_file, columns=("geocode_state",), logger=self.logger)
+        stamp_geocode(
+            all_records,
+            config=self.reverse_geocode_config,
+            output=self.reverse_geocode_file,
+            columns=("geocode_state",),
+            logger=self.logger,
+        )
         self._stamp_ncei(all_records)
 
         self.logger.info(f"Downloaded {len(all_records)} USGS Volcano records total")

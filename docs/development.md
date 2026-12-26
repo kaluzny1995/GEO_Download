@@ -12,7 +12,7 @@ tox -e py311 -- -k usgs   # filtered run (arguments after -- go to pytest)
 
 Tests cover:
 - **Base downloader** — ABC instantiation guard, session creation with retry, `_get_json()` success/error.
-- **Model validation** — `SourceConfig`, `AppConfig`, `LoadParams` (historical vs incremental logic, `is_date_to_previous_day` flag).
+- **Model validation** — `SourceConfig`, `AppConfig`, `LoadParams` (historical vs incremental logic, `is_date_to_previous_day` flag) and `ReverseGeocodeConfig` (defaults matching the shipped `reverse_geocode` block, JSON loading, extra-key and invalid-value rejection).
 - **Factory pattern** — registration, creation, overwrite, error cases.
 - **Utilities** — `date_range()` generator, `get_recent_file_date()` file scanning.
 - **Earthquake downloader** — mocked HTTP for success, empty, HTTP error, connection error, URL construction.
@@ -23,7 +23,7 @@ Tests cover:
 - **IBTrACS downloader** — CSV parsing with units row skip, `ISO_TIME` column resolution by header name (regression: a fixed column index dropped every record), date filtering, custom dataset selection, error handling, one-download-per-run reuse (a multi-day range fetches the upstream CSV once), bounded transfer attempts with retry after a broken/stalled stream and progress logging every 2 MiB.
 - **USGS Volcano downloader** — HANS API response parsing, alert filtering, notice URL construction, notice-detail lookup maintenance (`data/usgs_volcano_notices.csv`, one fetch per new notice) and stamping of `notice_type_name`, `latitude`, `longitude`, `region`, `synopsis`; plus the NCEI eruption enrichment (`data/usgs_volcano_ncei_eruptions.csv`, built once from the NCEI HazEL endpoint) stamped as `vei` (max over the volcano's significant eruptions), `casualties` (total deaths) and `damage` (total damage, million USD).
 - **NIFC downloader** — ArcGIS FeatureServer query, `outFields`/centroid handling, ArcGIS error-payload detection, date/time filtering, unit-name lookup maintenance (`data/nifc_unit_names.csv`, refresh when the data carries an unknown code) and `unit_name` stamping with raw-code fallback.
-- **Reverse geocoding** — `reverse_geocode.py` (coordinate keying, Nominatim response parsing, lookup round-trip, strict fetch-then-persist, transient 429/629 retries with `Retry-After`/backoff, stopping the remaining points after a rate-limit error, and the inter-process lock serializing parallel lookups and merging their cache updates) and `stamp_geocode()` across the eight geocoding downloaders: appended column placement, per-source fetch filters (blank `state`, unknown `place` suffix, `DIST2LAND ≤ 100` with cached far-row answers), failed-fetch propagation, and test isolation — a missing point in a test must never reach the real API or extend the repository's lookup.
+- **Reverse geocoding** — `reverse_geocode.py` (coordinate keying, Nominatim response parsing, lookup round-trip, strict fetch-then-persist, transient 429/629 retries with `Retry-After`/backoff, stopping the remaining points after a rate-limit error, and the inter-process lock serializing parallel lookups and merging their cache updates) plus config-driven endpoint/User-Agent/timeout/delay/key precision/retry policy from `ReverseGeocodeConfig` (`config.json` → `reverse_geocode` block, injected by `run_download.py`) and `stamp_geocode()` across the eight geocoding downloaders: appended column placement, per-source fetch filters (blank `state`, unknown `place` suffix, `DIST2LAND ≤ 100` with cached far-row answers), failed-fetch propagation, and test isolation — a missing point in a test must never reach the real API or extend the repository's lookup.
 - **Avalanche downloader** — GeoJSON record building, area weighted zone polygon centroid (holes subtracted), notices lookup merge keyed zone name + state (keeps zones that leave the feed, skips records without geometry).
 - **Source inventory** — `run_source_counts.py` (record counting with the csv parser, per-source file/record totals, missing folders, the `source_counts.csv` output and the README section between the `source_counts` markers).
 - **Run orchestration** — `save_csv()` (file written / no data / failed write) and the [failure contract](architecture.md#exit-codes) of `download_source()` and `main()` (files saved → returns normally, no files → `RuntimeError`, local data already current → `0`).
@@ -75,7 +75,7 @@ Current state: `ruff check .` → **0 findings**. `ruff format --check .` → **
 |---------|-----------|--------|
 | `tox` | default gate = `lint` + `py311` | ✅ |
 | `tox -e lint` | `ruff check --output-format=concise .` | ✅ |
-| `tox -e py311` | full pytest suite (365 tests) | ✅ |
+| `tox -e py311` | full pytest suite (376 tests) | ✅ |
 | `tox -e typecheck` | `mypy model downloader downloader_factory.py util.py run_download.py run_openmeteo_thresholds.py run_source_counts.py reverse_geocode.py` | ✅ |
 | `tox -e warnings` | `pytest -W error::DeprecationWarning` | ✅ |
 | `tox -e format` | `ruff format --check .` | ✅ 0 files |

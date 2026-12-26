@@ -440,7 +440,11 @@ def main() -> int:
     logger.info(f"---- {SOURCE_NAME} threshold reference started ----")
 
     baseline_end = args.baseline_end or dt.date.today().isoformat()
-    downloader = OpenMeteoFloodDownloader(logger=logger, rivers_file=args.rivers_file)
+    downloader = OpenMeteoFloodDownloader(
+        logger=logger,
+        rivers_file=args.rivers_file,
+        reverse_geocode_config=config.reverse_geocode,
+    )
 
     existing = [] if args.restart else read_thresholds(args.output)
     if existing:

@@ -7,10 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
+from model import ReverseGeocodeConfig
 from reverse_geocode import (
-    MAX_FETCH_ATTEMPTS,
-    RETRY_BACKOFF_SECONDS,
-    USER_AGENT,
     coord_key,
     geocode_map,
     load_cache,
@@ -19,6 +17,8 @@ from reverse_geocode import (
     save_cache,
     stamp_geocode,
 )
+
+DEFAULT_CONFIG = ReverseGeocodeConfig()
 
 
 def _http_error(code: int, headers: dict | None = None) -> urllib.error.HTTPError:
@@ -36,6 +36,11 @@ class TestCoordKey:
     )
     def test_coord_key(self, lat, lon, expected):
         assert coord_key(lat, lon) == expected
+
+    def test_coord_key_uses_configured_decimals(self):
+        config = ReverseGeocodeConfig(key_decimals=2)
+
+        assert coord_key(45.45251, -104.46729, config=config) == "45.45,-104.47"
 
 
 class TestParseResponse:
@@ -70,7 +75,7 @@ class TestReverseGeocode:
         assert "lat=17.0" in request.full_url
         assert "lon=-99.0" in request.full_url
         assert "format=jsonv2" in request.full_url
-        assert USER_AGENT in request.headers.values()
+        assert DEFAULT_CONFIG.user_agent in request.headers.values()
 
     @patch("reverse_geocode.urllib.request.urlopen")
     def test_custom_endpoint(self, mock_urlopen):
@@ -79,6 +84,44 @@ class TestReverseGeocode:
         reverse_geocode(1.0, 2.0, api_url="https://example.org/reverse")
 
         assert mock_urlopen.call_args.args[0].full_url.startswith("https://example.org/reverse?")
+
+    @patch("reverse_geocode.time.sleep")
+    @patch("reverse_geocode.urllib.request.urlopen")
+    def test_operational_settings_are_taken_from_the_config(self, mock_urlopen, mock_sleep):
+        body = json.dumps({"address": {"country_code": "mx", "ISO3166-2-lvl4": "MX-GRO"}}).encode()
+        mock_urlopen.return_value = BytesIO(body)
+        config = ReverseGeocodeConfig(
+            api_url="https://example.org/reverse",
+            user_agent="custom-agent/2.0",
+            request_delay_seconds=7.5,
+            request_timeout_seconds=12.0,
+        )
+
+        assert reverse_geocode(1.0, 2.0, config=config) == ("MX", "GRO")
+
+        request = mock_urlopen.call_args.args[0]
+        assert request.full_url.startswith("https://example.org/reverse?")
+        assert config.user_agent in request.headers.values()
+        assert mock_urlopen.call_args.kwargs["timeout"] == 12.0
+        mock_sleep.assert_called_once_with(7.5)
+
+    @patch("reverse_geocode.time.sleep")
+    @patch("reverse_geocode.urllib.request.urlopen")
+    def test_retry_policy_is_taken_from_the_config(self, mock_urlopen, mock_sleep):
+        body = json.dumps({"address": {"country_code": "mx", "ISO3166-2-lvl4": "MX-GRO"}}).encode()
+        config = ReverseGeocodeConfig(
+            max_fetch_attempts=2,
+            retry_backoff_seconds=3.5,
+            retry_backoff_max_seconds=4.0,
+            transient_http_status=frozenset({418}),
+        )
+        mock_urlopen.side_effect = [_http_error(418), BytesIO(body)]
+
+        assert reverse_geocode(1.0, 2.0, config=config) == ("MX", "GRO")
+
+        assert mock_urlopen.call_count == 2
+        delays = [call.args[0] for call in mock_sleep.call_args_list]
+        assert 3.5 in delays
 
     @pytest.mark.parametrize("status", [429, 629])
     @patch("reverse_geocode.time.sleep")
@@ -100,7 +143,7 @@ class TestReverseGeocode:
         assert reverse_geocode(30.0, -97.0) == ("US", "TX")
 
         delays = [call.args[0] for call in mock_sleep.call_args_list]
-        assert RETRY_BACKOFF_SECONDS in delays
+        assert DEFAULT_CONFIG.retry_backoff_seconds in delays
         assert 0 not in delays
 
     @patch("reverse_geocode.time.sleep")
@@ -122,7 +165,7 @@ class TestReverseGeocode:
         with pytest.raises(urllib.error.HTTPError):
             reverse_geocode(30.0, -97.0)
 
-        assert mock_urlopen.call_count == MAX_FETCH_ATTEMPTS
+        assert mock_urlopen.call_count == DEFAULT_CONFIG.max_fetch_attempts
 
 
 class TestCacheFile:
@@ -362,3 +405,17 @@ class TestStampGeocode:
         stamp_geocode(records, output=path)
 
         assert list(records[0]) == ["source_col", "latitude", "longitude", "geocode_country", "geocode_state"]
+
+    @patch("reverse_geocode.reverse_geocode")
+    def test_stamp_geocode_uses_the_configured_file_and_key_decimals(self, mock_lookup, tmp_path):
+        path = tmp_path / "configured_cache.csv"
+        config = ReverseGeocodeConfig(file=str(path), key_decimals=2)
+        mock_lookup.return_value = ("US", "MT")
+        records = [{"latitude": "40.1234", "longitude": "-105.9876"}]
+
+        stamp_geocode(records, config=config)
+
+        assert load_cache(str(path), config=config) == {"40.12,-105.99": ("US", "MT")}
+        assert mock_lookup.call_args.kwargs["config"] is config
+        assert records[0]["geocode_country"] == "US"
+        assert records[0]["geocode_state"] == "MT"

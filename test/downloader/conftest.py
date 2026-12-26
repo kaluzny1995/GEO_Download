@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from model import ReverseGeocodeConfig
+
 
 class MockLogger(logging.Logger):
     """Shared test logger that records messages for assertion."""
@@ -40,5 +42,6 @@ def _isolated_reverse_geocode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     a coordinate the real lookup misses would query Nominatim for real and
     persist the answer into the repository's data file.
     """
-    monkeypatch.setattr("downloader.base.DEFAULT_REVERSE_GEOCODE_FILE", str(tmp_path / "reverse_geocode.csv"))
+    isolated = ReverseGeocodeConfig(file=str(tmp_path / "reverse_geocode.csv"))
+    monkeypatch.setattr("downloader.base.ReverseGeocodeConfig", lambda *args, **kwargs: isolated)
     monkeypatch.setattr("reverse_geocode.reverse_geocode", lambda *args, **kwargs: ("US", "MT"))

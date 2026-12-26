@@ -14,6 +14,7 @@ import time
 import requests
 
 from downloader.base import BaseDownloader
+from model.reverse_geocode_config import ReverseGeocodeConfig
 from reverse_geocode import stamp_geocode
 
 
@@ -63,6 +64,7 @@ class IBTrACSDownloader(BaseDownloader):
         log_folder: str | None = None,
         dataset: str = "last3years",
         reverse_geocode_file: str | None = None,
+        reverse_geocode_config: ReverseGeocodeConfig | None = None,
         geocode_distance_km: int = 100,
         download_timeout: int = 300,
         download_chunk_size: int = 1024 * 1024,
@@ -71,7 +73,11 @@ class IBTrACSDownloader(BaseDownloader):
         progress_log_bytes: int = 2 * 1024 * 1024,
     ):
         super().__init__(
-            timeout=timeout, logger=logger, log_folder=log_folder, reverse_geocode_file=reverse_geocode_file
+            timeout=timeout,
+            logger=logger,
+            log_folder=log_folder,
+            reverse_geocode_file=reverse_geocode_file,
+            reverse_geocode_config=reverse_geocode_config,
         )
         settings = {
             "geocode_distance_km": geocode_distance_km,
@@ -297,6 +303,7 @@ class IBTrACSDownloader(BaseDownloader):
         self.logger.info(f"Scanned {row_count} rows, kept {kept_count} records for the date range")
         stamp_geocode(
             filtered,
+            config=self.reverse_geocode_config,
             output=self.reverse_geocode_file,
             latitude_key="LAT",
             longitude_key="LON",

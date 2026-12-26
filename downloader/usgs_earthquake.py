@@ -230,6 +230,7 @@ class USGSEarthquakeDownloader(BaseDownloader):
         records = self._download_csv(url)
         stamp_geocode(
             records,
+            config=self.reverse_geocode_config,
             output=self.reverse_geocode_file,
             fetch_filter=lambda record: not _country_known(record.get("place")),
             logger=self.logger,
